@@ -1,13 +1,15 @@
 /**
  * Rules for the repository list, kept free of React so they can be unit-tested directly: a filter
- * query ranks a repository by the field it hits before its size, and the ranges are handed back
- * with each match so the caller highlights them without matching the same text a second time.
+ * query ranks a repository by the field it hits (name hits by the quality of that hit, the other
+ * fields by size), and the ranges are handed back with each match so the caller highlights them
+ * without matching the same text a second time.
  */
 
 import { matchRanges } from "../match";
+import { compareRank, rankKeyFromRanges, type RankKey } from "../rank";
 import type { RepoInfo } from "../types";
 
-/** The field a query hit; lower ranks higher, and `none` keeps the comparator total. */
+/** The field a query hit; lower ranks higher, and ties keep the incoming order. */
 export type MatchField = "name" | "description" | "none";
 
 // Name first, description second: what the user searches for most (a repository's own name) should
@@ -31,64 +33,87 @@ function sizeMb(repo: RepoInfo): number {
   return repo.size_mb || 0;
 }
 
-/** Bigger repositories first, the order the list has always used inside a group. */
+/** Bigger repositories first, the order every non-name group keeps. */
 function compareBySize(a: RepoInfo, b: RepoInfo): number {
   return sizeMb(b) - sizeMb(a);
 }
 
 /**
- * The repository's own name, without the owner prefix. The list covers a single account, so the
- * owner is the same on every entry: its letters must not turn a fuzzy query into a name hit, or a
- * query such as "repo" would match the owner of every repository and the ranking would collapse
- * back into the size order it is meant to refine.
+ * The repository's own name, without the owner prefix. The index covers personal, organization and
+ * collaborator repositories, so the owner differs from row to row; taking only the name segment
+ * keeps those owner letters from turning a fuzzy query into a name hit. Otherwise a query such as
+ * "repo" could match the owner of many repositories and pull them into the name tier, where they
+ * would outrank repositories whose own name actually matches.
  */
 function repoName(fullName: string): string {
   const slash = fullName.lastIndexOf("/");
   return slash < 0 ? fullName : fullName.slice(slash + 1);
 }
 
+/** A kept repository plus the quality key of its name hit; only the name tier reads it. */
+interface RankedRepo extends MatchedRepo {
+  nameRank: RankKey | null;
+}
+
+/**
+ * Field first, then the order that field keeps: the name tier by match quality, every other tier
+ * by size descending. Ties keep the incoming order, so the list never reshuffles between renders.
+ */
+function compareMatches(a: RankedRepo, b: RankedRepo): number {
+  const byField = FIELD_RANK[a.field] - FIELD_RANK[b.field];
+  if (byField !== 0) return byField;
+  if (a.field === "name") {
+    // Only a name-segment hit assigns this tier, so both keys exist.
+    return compareRank(a.nameRank!, b.nameRank!);
+  }
+  return compareBySize(a.repo, b.repo);
+}
+
 /**
  * The only place the list order is decided. Filter `repos` by `query` and return them in display
- * order: name hits, then description-only hits, each group by size descending. An empty query
- * keeps every repository in size order.
+ * order: name hits first, ordered by the quality of the hit, then every other kept repository by
+ * size descending. An empty query keeps every repository in size order.
  *
- * A repository kept only because the query matched its owner prefix still belongs in the list (the
- * filter keeps looking at the whole full name), but it hits neither field, so it ranks `none` and
- * sorts last.
+ * A repository whose full name matched but whose name segment alone did not still belongs in the
+ * list (the filter keeps looking at the whole full name), but it hits neither field, so it ranks
+ * `none` and sorts last.
  */
 export function rankRepos(repos: RepoInfo[], query: string): MatchedRepo[] {
   const kw = query.trim();
   if (!kw) {
-    return [...repos].sort(compareBySize).map((repo): MatchedRepo => ({
+    return [...repos].sort(compareBySize).map((repo): RankedRepo => ({
       repo,
       field: "none",
       titleRanges: null,
       descriptionRanges: null,
+      nameRank: null,
     }));
   }
 
-  const matches: MatchedRepo[] = [];
+  const matches: RankedRepo[] = [];
   for (const repo of repos) {
     const titleRanges = matchRanges(repo.full_name, kw);
     const descriptionRanges = matchRanges(repo.description ?? "", kw);
     if (!titleRanges && !descriptionRanges) continue;
+
+    // The name segment decides the tier, and its own ranges supply the quality key: measuring on
+    // the segment keeps the owner's letters and length out of the coverage, and building the key
+    // here, once per repository, keeps the comparator free of matching and of recomputing it.
+    const name = repoName(repo.full_name);
+    const nameRanges = titleRanges ? matchRanges(name, kw) : null;
+    // The client ships no repository freshness, so the shared key's boost stays neutral (1).
+    const nameRank = nameRanges
+      ? rankKeyFromRanges(nameRanges, name.length, 1)
+      : null;
+
     matches.push({
       repo,
-      field:
-        titleRanges && matchRanges(repoName(repo.full_name), kw)
-          ? "name"
-          : descriptionRanges
-            ? "description"
-            : "none",
+      field: nameRank ? "name" : descriptionRanges ? "description" : "none",
       titleRanges,
       descriptionRanges,
+      nameRank,
     });
   }
 
-  // Ties keep the incoming order, so a group never reshuffles between renders.
-  return matches.sort(
-    (a, b) =>
-      FIELD_RANK[a.field] - FIELD_RANK[b.field] ||
-      compareBySize(a.repo, b.repo),
-  );
+  return matches.sort(compareMatches);
 }

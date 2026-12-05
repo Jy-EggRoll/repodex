@@ -32,7 +32,8 @@ export default function RepoList() {
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("");
 
-  // Same matcher as the file search: full name and description, both highlighted where they match
+  // Same matcher as the file search: full name and description, both highlighted where they match.
+  // The order (field, then match quality or size) is rankRepos' job, so this only maps its output.
   const filteredRepos = useMemo<FilteredRepo[]>(() => {
     return rankRepos(repos, filter).map(
       ({ repo, titleRanges, descriptionRanges }) => ({

@@ -56,9 +56,10 @@ describe("rankRepos", () => {
     expect(match.descriptionRanges).not.toBeNull();
   });
 
-  it("keeps size descending inside each group", () => {
+  it("keeps name hits above description-only hits regardless of size", () => {
     const list = [
-      repo("me/notes", 8, "repo bookmarks"),
+      // Better description hit, smaller repository: this tier still sorts by size
+      repo("me/notes", 8, "repo"),
       repo("me/repo-small", 1),
       repo("me/repo-big", 4),
       repo("me/archive", 20, "repo exports"),
@@ -93,5 +94,58 @@ describe("rankRepos", () => {
     expect(match.field).toBe("name");
     expect(match.titleRanges).toEqual([[3, 6]]);
     expect(match.descriptionRanges).toEqual([[2, 5]]);
+  });
+
+  it("puts a precise name hit above a long name with scattered letters", () => {
+    // Real pair from the snapshot: both are name hits, and size alone would put the long one first
+    const list = [
+      repo(
+        "Jy-EggRoll/translating-pentatonic-scores-to-simplified-scores",
+        10.45,
+      ),
+      repo("Jy-EggRoll/repodex", 2.8),
+    ];
+    const matches = rankRepos(list, "repo");
+    expect(matches.map((match) => match.field)).toEqual(["name", "name"]);
+    expect(matches.map((match) => match.repo.full_name)).toEqual([
+      "Jy-EggRoll/repodex",
+      "Jy-EggRoll/translating-pentatonic-scores-to-simplified-scores",
+    ]);
+  });
+
+  it("keeps the incoming order when field, quality and size are all equal", () => {
+    const list = [repo("me/repo-b", 2), repo("me/repo-a", 2)];
+    expect(names(list, "repo")).toEqual(["me/repo-b", "me/repo-a"]);
+  });
+
+  it("leaves the input array and its order untouched", () => {
+    const list = [
+      repo("me/notes", 8, "repo bookmarks"),
+      repo("me/repo-small", 1),
+      repo("me/archive", 20, "repo exports"),
+    ];
+    const before = list.map((entry) => entry.full_name);
+    const matches = rankRepos(list, "repo");
+    expect(matches.map((match) => match.repo.full_name)).toEqual([
+      "me/repo-small",
+      "me/archive",
+      "me/notes",
+    ]);
+    expect(list.map((entry) => entry.full_name)).toEqual(before);
+    expect(matches).not.toBe(list);
+  });
+
+  it("counts a missing size_mb as the smallest inside its group", () => {
+    // Older snapshots can lack size_mb even though the wire type requires it
+    const legacy = {
+      full_name: "me/legacy",
+      size: 0,
+      risk: "safe",
+      description: "repo notes",
+      html_url: "https://example.com",
+    } as RepoInfo;
+    const list = [legacy, repo("me/tools", 3, "repo utilities")];
+    expect(names(list, "repo")).toEqual(["me/tools", "me/legacy"]);
+    expect(names(list, "")).toEqual(["me/tools", "me/legacy"]);
   });
 });
