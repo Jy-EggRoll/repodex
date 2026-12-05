@@ -4,9 +4,9 @@ import { Badge, Empty, Input } from "@cloudflare/kumo";
 import { fetchRepos } from "../api";
 import { formatRepoSize } from "../format";
 import { buildHighlighted } from "../../highlight";
-import { matchRanges } from "../../match";
 import type { RepoInfo } from "../../types";
 import { useListTransition } from "../hooks";
+import { rankRepos } from "../repo-list";
 import ResultCard, { CardSkeleton } from "./ResultCard";
 import ErrorNotice from "./ErrorNotice";
 import Fade from "./Fade";
@@ -34,25 +34,17 @@ export default function RepoList() {
 
   // Same matcher as the file search: full name and description, both highlighted where they match
   const filteredRepos = useMemo<FilteredRepo[]>(() => {
-    const kw = filter.trim();
-    if (!kw) return repos.map((repo) => ({ repo }));
-    const out: FilteredRepo[] = [];
-    for (const repo of repos) {
-      const titleRanges = matchRanges(repo.full_name, kw);
-      const description = repo.description ?? "";
-      const subtitleRanges = matchRanges(description, kw);
-      if (!titleRanges && !subtitleRanges) continue;
-      out.push({
+    return rankRepos(repos, filter).map(
+      ({ repo, titleRanges, descriptionRanges }) => ({
         repo,
         titleHtml: titleRanges
           ? buildHighlighted(repo.full_name, titleRanges)
           : undefined,
-        subtitleHtml: subtitleRanges
-          ? buildHighlighted(description, subtitleRanges)
+        subtitleHtml: descriptionRanges
+          ? buildHighlighted(repo.description ?? "", descriptionRanges)
           : undefined,
-      });
-    }
-    return out;
+      }),
+    );
   }, [repos, filter]);
 
   const [displayRepos, leavingKeys] = useListTransition(filteredRepos, repoKey);
@@ -61,7 +53,6 @@ export default function RepoList() {
     setError("");
     try {
       const data = await fetchRepos();
-      data.sort((a, b) => (b.size_mb || 0) - (a.size_mb || 0));
       setRepos(data);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
