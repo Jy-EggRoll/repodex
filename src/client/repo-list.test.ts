@@ -113,6 +113,28 @@ describe("rankRepos", () => {
     ]);
   });
 
+  it("keeps the owner length out of the quality key", () => {
+    // Same name, owners of very different lengths: were the key measured on the full name, the
+    // short owner would win on coverage and the size order below would flip
+    const bySize = [
+      repo("extremely-long-owner-name-here/repodex", 5),
+      repo("a/repodex", 1),
+    ];
+    expect(names(bySize, "repo")).toEqual([
+      "extremely-long-owner-name-here/repodex",
+      "a/repodex",
+    ]);
+
+    const sameSize = [
+      repo("extremely-long-owner-name-here/repodex", 2),
+      repo("a/repodex", 2),
+    ];
+    expect(names(sameSize, "repo")).toEqual([
+      "extremely-long-owner-name-here/repodex",
+      "a/repodex",
+    ]);
+  });
+
   it("keeps the incoming order when field, quality and size are all equal", () => {
     const list = [repo("me/repo-b", 2), repo("me/repo-a", 2)];
     expect(names(list, "repo")).toEqual(["me/repo-b", "me/repo-a"]);

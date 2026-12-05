@@ -40,7 +40,7 @@ function compareBySize(a: RepoInfo, b: RepoInfo): number {
 
 /**
  * The repository's own name, without the owner prefix. The index covers personal, organization and
- * collaborator repositories, so the owner differs from row to row; taking only the name segment
+ * collaborator repositories, so the owner can differ from row to row; taking only the name segment
  * keeps those owner letters from turning a fuzzy query into a name hit. Otherwise a query such as
  * "repo" could match the owner of many repositories and pull them into the name tier, where they
  * would outrank repositories whose own name actually matches.
